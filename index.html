@@ -1,0 +1,48 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NYC pickup patterns | Warehouse explorer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf3f5;color:#143348;font:16px/1.5 system-ui;font-variant-numeric:tabular-nums}header{background:#10283d;color:white;border-top:5px solid #f5bd52}main,header div{max-width:1120px;margin:auto;padding:24px 4%}small{color:#ffda8d;letter-spacing:2px;font-weight:bold}h1{font-size:clamp(28px,4vw,42px);letter-spacing:-1.5px;margin:10px 0}h2{font-size:19px;margin:0 0 10px}
+main,.cards,.pair{display:grid;gap:15px;grid-template-columns:minmax(0,1fr)}.cards{grid-template-columns:repeat(4,1fr)}.pair{grid-template-columns:1.3fr 1fr}
+section,article,details{background:white;border:1px solid #dae4e7;border-radius:14px;padding:19px}article{font-size:14px}strong{display:block;color:#006f66;font-size:clamp(20px,2.3vw,27px)}
+.row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:9px;align-items:center}select{color:inherit;background:white;border:1px solid #afc4cb;border-radius:7px;font:inherit;padding:7px}summary,label{font-weight:600;cursor:pointer}
+#note{background:#fff6df;border-left:5px solid #e4a330}aside,footer{color:#486171;font-size:14px}a{color:#006b60}
+#plot{height:195px;display:flex;gap:3px;align-items:end;border-bottom:1px solid #8fa2af;margin-top:20px}button{flex:1;min-width:0;background:#38708c;border:0;border-radius:4px 4px 0 0;padding:0;cursor:pointer}button:hover,button:focus{outline:2px solid #152a36}button[aria-pressed=true]{background:#e4a330}
+.track{height:9px;margin:5px 0 13px;background:#edf3f5}i{display:block;height:100%;background:#048475}p{margin:9px 0}#zones{font-size:14px}
+@media(max-width:800px){.pair{grid-template-columns:1fr}.cards{grid-template-columns:1fr 1fr;gap:8px}article{padding:10px}#plot{gap:2px}}
+</style>
+<header><div><small>NYC YELLOW TAXI · JANUARY 2024</small><h1>When do pickup patterns shift?</h1>Explore recorded trips by pickup area and local hour. Compare weekdays with weekends on a per-day basis.</div></header>
+<main><div class="row"><label>Pickup area <select id="area"><option>All areas</option></select></label>
+<label>Days <select id="days"><option>All days</option><option>Weekdays</option><option>Weekends</option></select></label>
+<label>Rank zones by <select id="rank"><option>Trips</option><option>Base fares</option></select></label></div>
+<section id="note" aria-live="polite">Loading warehouse results…</section>
+<div class="cards" id="cards"></div>
+<div class="pair"><section><h2>Pickups per day by hour</h2><aside>Select a bar for the exact hourly average. Gold marks your selection.</aside><div id="plot"></div><aside class="row"><span>00</span><span>04</span><span>08</span><span>12</span><span>16</span><span>20</span><span>23</span></aside><p id="detail" aria-live="polite"></p><aside>Each bar divides recorded pickups by all matching calendar days, including days with no pickups.</aside></section>
+<section><h2 id="heading"></h2><div id="zones"></div><aside>Zone totals cover all hours of the selected days.</aside></section></div>
+<details><summary>Data quality · full monthly snapshot</summary><div id="audit"></div><aside>Each excluded row counts once under the first matching rule. See the SQL for rule order.</aside></details>
+<footer>Base fares use fare_amount and exclude tips, taxes and extras. Recorded pickups cannot measure unmet demand or profitability. Weekdays include holidays.<p>Source · <a href="https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page">NYC Taxi &amp; Limousine Commission</a> · <a href="https://github.com/andreokhoury/cloud-warehouse">Warehouse SQL and build</a></p></footer></main>
+<script>
+const $=id=>document.getElementById(id),fmt=x=>x.toLocaleString('en-US',{maximumFractionDigits:2}),usd=c=>'$'+fmt(c/100),time=h=>String(h).padStart(2,'0')+':00'
+fetch('report.json').then(r=>r.json()).then(data=>{
+ for(const name of new Set(data.hourly.map(r=>r[0])))$('area').add(new Option(name,name))
+ const line=(l,v)=>'<div class="row"><span>'+l+'</span><b>'+v+'</b></div>'
+ $('audit').innerHTML=line('Input records',fmt(Object.values(data.audit).reduce((x,y)=>x+y)))+Object.entries(data.audit).map(([l,n])=>line(l,fmt(n))).join('')
+ const safe=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+ function draw(){
+ const k=$('days').selectedIndex,days=[31,23,8][k],match=(a,w)=>(!$('area').selectedIndex||a===$('area').value)&&(!k||w===(k===2))
+ let n=0,c=0,counts=Array(24).fill(0),zones=new Map()
+ for(const [a,w,h,t,f] of data.hourly)if(match(a,w)){n+=t;c+=f;counts[h]+=t}
+ const money=$('rank').selectedIndex
+ for(const [id,name,a,w,t,f] of data.zones)if(match(a,w)){
+ const z=zones.get(id)||{name,value:0};z.value+=money?f:t;zones.set(id,z)}
+ const top=[...zones.values()].sort((a,b)=>b.value-a.value).slice(0,5),peak=Math.max(...counts)
+ $('note').textContent='Peak pickup hour starting at '+counts.map((v,i)=>v===peak?time(i):'').filter(Boolean).join(' and ')+' · '+fmt(peak/days)+' trips per selected day.'+(n<1000?' Sparse sample. Interpret with caution.':'')
+ $('cards').innerHTML=[['Recorded trips',fmt(n)],['Trips per day',fmt(n/days)],['Base fares',usd(c)],['Mean fare',usd(c/n)]].map(([l,v])=>'<article>'+l+'<strong>'+v+'</strong></article>').join('')
+ function focus(h){[...$('plot').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===h));$('detail').textContent=time(h)+' · '+fmt(counts[h]/days)+' per day · '+fmt(counts[h])+' total pickups over '+days+' days'}
+ $('plot').replaceChildren(...counts.map((v,h)=>{let b=document.createElement('button');b.style.height=(v?100*v/peak:0)+'%';b.title=time(h)+' · '+fmt(v/days);b.setAttribute('aria-label',b.title);b.onclick=()=>focus(h);return b}))
+ focus(counts.indexOf(peak))
+ $('heading').textContent='Top pickup zones by '+$('rank').value.toLowerCase()
+ $('zones').innerHTML=top.map(z=>line(safe(z.name),money?usd(z.value):fmt(z.value))+'<div class="track"><i style="width:'+100*z.value/top[0].value+'%"></i></div>').join('')
+ }
+ document.onchange=draw;draw()
+}).catch(()=>$('note').textContent='Unable to load report.json. Serve this directory over HTTP.')
+</script></html>
